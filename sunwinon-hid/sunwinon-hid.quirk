@@ -1,0 +1,5 @@
+# Test Stylus
+[HIDRAW\VEN_04F7&DEV_1234]
+Plugin = sunwinon_hid
+GType = FuSunwinonBleHidDevice
+Name = LN01 Pen
