@@ -92,14 +92,14 @@ uint32_t get_fw_max_size(void);
 #define DFU_ASYNC_TX_ENABLE                      1
 
 // Flash program length for one frame: 1 to 1024 bytes, recommended value is a multiple of flash page size
-#define DFU_ONCE_PROGRAM_LEN                     128+64+36
+#define DFU_ONCE_PROGRAM_LEN                     464
 
 // Note: The physical transmission are determined by the UART or BLE
 // In asynchronous transmission mode, the maximum length of a single logical transmission.
 // If a frame length is greater than this, the frame will be split into multiple transmissions.
 // In BLE mode, DFU_SEND_SIZE_MAX is limited by MTU
 // In UART mode, DFU_SEND_SIZE_MAX is limited by UART TX buffer
-#define DFU_SEND_SIZE_MAX                        244U
+#define DFU_SEND_SIZE_MAX                        517
 
 // DFU master wait ACK timeout(in unit of 1 ms)
 #define DFU_ACK_WAIT_TIMEOUT                     4000U
