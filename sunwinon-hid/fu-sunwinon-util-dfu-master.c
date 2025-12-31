@@ -40,8 +40,7 @@
  ****************************************************************************************
  */
 #include "fu-sunwinon-util-dfu-master.h"
-#include <string.h>
-#include <stdio.h>
+#include <fwupdplugin.h>
 /*
  * DEFINES
  ****************************************************************************************
@@ -422,8 +421,21 @@ static void dfu_m_send_frame(FuDfuMaster *self, const uint8_t *p_data, uint16_t 
     {
         check_sum += s_dfu_tx_buf[i];
     }
-
-    memcpy(&s_dfu_tx_buf[DFU_FRAME_DATA_POS], (void *)p_data, len);
+    if (len > 0 && p_data != NULL) {
+        GError *error = NULL;
+        if (!fu_memcpy_safe(s_dfu_tx_buf,
+                            sizeof(s_dfu_tx_buf),
+                            DFU_FRAME_DATA_POS,
+                            p_data,
+                            len,
+                            0,
+                            len,
+                            &error)) {
+            g_warning("dfu: copy frame data failed: %s", error != NULL ? error->message : "unknown");
+            g_clear_error(&error);
+            return;
+        }
+    }
     for (i = 0; i < len; i++)
     {
         check_sum += s_dfu_tx_buf[DFU_FRAME_DATA_POS + i];
@@ -606,7 +618,21 @@ static void dfu_m_program_start(FuDfuMaster *self, bool security, bool run_fw)
 #if DFU_BLE_ENABLE
     data[0] |= s_fast_dfu_mode;
 #endif
-    memcpy(&data[1], &s_now_img_info, sizeof(s_now_img_info));
+    {
+        GError *error = NULL;
+        if (!fu_memcpy_safe(data,
+                            sizeof(data),
+                            1,
+                            (const guint8 *)&s_now_img_info,
+                            sizeof(s_now_img_info),
+                            0,
+                            sizeof(s_now_img_info),
+                            &error)) {
+            g_warning("dfu: copy start info failed: %s", error != NULL ? error->message : "unknown");
+            g_clear_error(&error);
+            return;
+        }
+    }
     dfu_m_send_frame(self, data, DFU_CMD_PRO_START_DATA_LEN, PROGRAM_START);
 }
 
@@ -614,7 +640,7 @@ static void dfu_m_get_info(FuDfuMaster *self)
 {
     DFU_MASTER_LOG(__FUNCTION__);
     dfu_m_send_frame(self, NULL, 0, GET_INFO);
-    printf("DFU Master Get Info Sent\n");
+    g_debug("DFU Master Get Info Sent");
 }
 
 static void dfu_m_dfu_mode_set(FuDfuMaster *self, uint8_t dfu_mode)
@@ -855,7 +881,7 @@ FuDfuMaster *dfu_m_new(const dfu_m_func_cfg_t *dfu_m_func_cfg, uint16_t once_sen
 void dfu_m_start(FuDfuMaster *self)
 {
     DfuMasterState *S = &self->state;
-    printf("DFU Master Start\n");
+    g_debug("DFU Master Start");
     dfu_m_get_info(self);
     s_dfu_timeout_started = true;
     s_dfu_timeout_start_time = dfu_m_get_time(self);
@@ -943,7 +969,21 @@ void dfu_m_schedule(FuDfuMaster *self, dfu_m_rev_cmd_cb_t rev_cmd_cb)
                     {
                         s_sec_flag = false;
                     }
-                    memcpy(&s_boot_info, &s_receive_frame.data[DFU_RSP_SYS_INFO_DATA_POS], sizeof(boot_info_t));
+                    {
+                        GError *error = NULL;
+                        if (!fu_memcpy_safe((guint8 *)&s_boot_info,
+                                            sizeof(s_boot_info),
+                                            0,
+                                            s_receive_frame.data,
+                                            s_receive_frame.data_len,
+                                            DFU_RSP_SYS_INFO_DATA_POS,
+                                            sizeof(boot_info_t),
+                                            &error)) {
+                            g_warning("dfu: copy system info failed: %s", error != NULL ? error->message : "unknown");
+                            g_clear_error(&error);
+                            return;
+                        }
+                    }
                     if (s_new_version_flag)
                     {
                         dfu_m_dfu_fw_info_get(self);
@@ -961,7 +1001,21 @@ void dfu_m_schedule(FuDfuMaster *self, dfu_m_rev_cmd_cb_t rev_cmd_cb)
                 #endif
 
                 #if DFU_BANK_MODE == DFU_MODE_COPY_UPGRADE
-                    memcpy(&s_app_info, &s_receive_frame.data[DFU_RSP_IMG_INFO_POS], sizeof(dfu_img_info_t));
+                    {
+                        GError *error = NULL;
+                        if (!fu_memcpy_safe((guint8 *)&s_app_info,
+                                            sizeof(s_app_info),
+                                            0,
+                                            s_receive_frame.data,
+                                            s_receive_frame.data_len,
+                                            DFU_RSP_IMG_INFO_POS,
+                                            sizeof(dfu_img_info_t),
+                                            &error)) {
+                            g_warning("dfu: copy app info failed: %s", error != NULL ? error->message : "unknown");
+                            g_clear_error(&error);
+                            return;
+                        }
+                    }
                 #endif
 
                     dfu_m_dfu_mode_set(self, DFU_BANK_MODE);

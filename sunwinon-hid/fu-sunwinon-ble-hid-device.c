@@ -5,7 +5,6 @@
 #include "config.h"
 
 #include <fwupdplugin.h>
-#include <string.h>
 
 #include "fu-dump.h"
 #include "fu-sunwinon-ble-hid-device.h"
@@ -51,7 +50,7 @@ typedef struct {
 /* get_fw_save_addr no longer required; DFU master reads load_addr from image info */
 
 /* one-shot HID send; receive handled in main loop */
-static void sw_hid_send_then_recv(SwDfuCtx *self, const guint8 *payload, guint16 len)
+static void sw_hid_send(SwDfuCtx *self, const guint8 *payload, guint16 len)
 {
 	/* build OUT report: [id, dev, sub, addr=len] + payload */
 	guint8 out[HIDPP_HDR_LEN + HIDPP_DATA_LEN] = {0};
@@ -62,7 +61,21 @@ static void sw_hid_send_then_recv(SwDfuCtx *self, const guint8 *payload, guint16
 	out[1] = 0x00; /* device_id */
 	out[2] = 0x01; /* sub_id matches reference tool */
 	out[3] = (guint8)len; /* address field carries data length */
-	memcpy(&out[HIDPP_HDR_LEN], payload, len);
+	{
+		GError *error = NULL;
+		if (!fu_memcpy_safe(out,
+				   sizeof(out),
+				   HIDPP_HDR_LEN,
+				   payload,
+				   len,
+				   0,
+				   len,
+				   &error)) {
+			g_warning("hid: copy out payload failed: %s", error != NULL ? error->message : "unknown");
+			g_clear_error(&error);
+			return;
+		}
+	}
 
 	/* transmit exactly 4+len bytes (reference program does variable length) */
 	(void)fu_hidraw_device_set_report(FU_HIDRAW_DEVICE(self->device),
@@ -77,13 +90,27 @@ static void sw_hid_send_then_recv(SwDfuCtx *self, const guint8 *payload, guint16
 static void sw_dfu_send_data(void *user_data, uint8_t *data, uint16_t len)
 {
 	SwDfuCtx *self = (SwDfuCtx *)user_data;
-	sw_hid_send_then_recv(self, data, len);
+	sw_hid_send(self, data, len);
 }
 
 static void sw_dfu_get_img_info(void *user_data, dfu_img_info_t *img_info)
 {
 	SwDfuCtx *self = (SwDfuCtx *)user_data;
-	memcpy(img_info, &self->img_info, sizeof(dfu_img_info_t));
+	{
+		GError *error = NULL;
+		if (!fu_memcpy_safe((guint8 *)img_info,
+				   sizeof(dfu_img_info_t),
+				   0,
+				   (const guint8 *)&self->img_info,
+				   sizeof(self->img_info),
+				   0,
+				   sizeof(dfu_img_info_t),
+				   &error)) {
+			g_warning("dfu: copy img info failed: %s", error != NULL ? error->message : "unknown");
+			g_clear_error(&error);
+			return;
+		}
+	}
 }
 
 static void sw_dfu_get_img_data(void *user_data, uint32_t addr, uint8_t *data, uint16_t len)
@@ -96,7 +123,22 @@ static void sw_dfu_get_img_data(void *user_data, uint32_t addr, uint8_t *data, u
 	/* bounds check */
 	if ((guint64)off + len > self->fw_sz)
 		len = (uint16_t)MAX((gint)0, (gint)(self->fw_sz > off ? self->fw_sz - off : 0));
-	memcpy(data, self->fw + off, len);
+	{
+		GError *error = NULL;
+		gsize avail = (self->fw_sz > off) ? (self->fw_sz - off) : 0;
+		if (!fu_memcpy_safe(data,
+				   len,
+				   0,
+				   (const guint8 *)(self->fw + off),
+				   avail,
+				   0,
+				   len,
+				   &error)) {
+			g_warning("dfu: copy img data failed: %s", error != NULL ? error->message : "unknown");
+			g_clear_error(&error);
+			return;
+		}
+	}
 }
 
 static uint32_t sw_dfu_get_time(void *user_data)
@@ -217,16 +259,12 @@ fu_sunwinon_ble_hid_device_write_firmware(FuDevice *device,
 					  FwupdInstallFlags flags,
 					  GError **error)
 {
-	SwDfuCtx ctx; /* stack-managed DFU context */
+	SwDfuCtx ctx = {0}; /* stack-managed DFU context */
 	g_autoptr(FuDeviceLocker) locker = NULL;
 	g_autoptr(GBytes) blob = NULL;
-	dfu_m_func_cfg_t cfg;
+	dfu_m_func_cfg_t cfg = {0};
 	g_autoptr(FuDfuMaster) master = NULL;
 	gboolean success = FALSE;
-	guint iter;
-
-	memset(&ctx, 0, sizeof(ctx));
-	memset(&cfg, 0, sizeof(cfg));
 	/* bind user_data for callbacks */
 
 	/* Ensure the hidraw is opened for I/O during this operation */
@@ -247,9 +285,20 @@ fu_sunwinon_ble_hid_device_write_firmware(FuDevice *device,
 	}
 
 	/* parse image info tail */
-	memcpy(&ctx.img_info,
-		   ctx.fw + (ctx.fw_sz - DFU_IMAGE_INFO_LEN),
-	       sizeof(dfu_img_info_t));
+	{
+		gsize off = ctx.fw_sz - DFU_IMAGE_INFO_LEN;
+		gsize avail = (ctx.fw_sz > off) ? (ctx.fw_sz - off) : 0;
+		if (!fu_memcpy_safe((guint8 *)&ctx.img_info,
+				   sizeof(ctx.img_info),
+				   0,
+				   (const guint8 *)(ctx.fw + off),
+				   avail,
+				   0,
+				   sizeof(dfu_img_info_t),
+				   error)) {
+			return FALSE;
+		}
+	}
 
 	/* attach runtime ctx */
 	ctx.device = device;
@@ -274,14 +323,14 @@ fu_sunwinon_ble_hid_device_write_firmware(FuDevice *device,
 	dfu_m_start(master);
 
 	/* poll schedule until end event; receive ACKs after scheduling */
-	for (iter = 0; !ctx.done && iter < 600000; iter++) {
+	while (true) {
 		guint8 in[HIDPP_HDR_LEN + HIDPP_DATA_LEN] = {0};
-		guint tries;
 		guint16 inlen;
-		gboolean got = FALSE;
 		gboolean get_ret = FALSE;
 
 		dfu_m_schedule(master, NULL);
+
+		if (ctx.done || ctx.failed) break;
 
 		/* attempt to read input report and feed parser */
 		get_ret = fu_hidraw_device_get_report(FU_HIDRAW_DEVICE(device),
@@ -291,23 +340,16 @@ fu_sunwinon_ble_hid_device_write_firmware(FuDevice *device,
 						NULL);
 		fu_dump_raw(FU_LOG_DOMAIN, "HIDPP Input Report", in, sizeof(in));
 		// as long as id is correct, consider it valid
-		if (get_ret || in[0] == HIDPP_REPORT_ID) {
-			g_debug("Success");
-			got = TRUE;
+		if (in[0] == HIDPP_REPORT_ID || get_ret) {
 			inlen = in[3];
 			if (inlen > HIDPP_DATA_LEN)
 				inlen = HIDPP_DATA_LEN;
 			if (ctx.master != NULL)
 				dfu_m_cmd_parse(ctx.master, &in[HIDPP_HDR_LEN], inlen);
 		} else {
-			// fail here
 			g_debug("SunwinonHid: failed to get input report during dfu");
-			g_set_error_literal(error, FWUPD_ERROR, FWUPD_ERROR_READ, "failed to read input report");
-			return FALSE;
+			break;
 		}
-
-		/* light pacing; dfu master uses its own timeout */
-		fu_device_sleep(device, 1);
 	}
 
 	if (!ctx.done) {
