@@ -22,7 +22,16 @@ G_DEFINE_TYPE(FuSunwinonBleHidDevice, fu_sunwinon_ble_hid_device, FU_TYPE_HIDRAW
 
 /* ================= HID transport & DFU integration ================= */
 /* HIDPP framing used by reference host tool */
-enum { HIDPP_DATA_LEN = 480, HIDPP_HDR_LEN = 4, HIDPP_REPORT_ID = 0x61 };
+enum { HIDPP_DATA_LEN = 480, HIDPP_HDR_LEN = 5, HIDPP_REPORT_ID = 0x61 };
+
+/*
+HIDPP header (packed):
+	uint8  report_id;   // 0x61
+	uint8  device_id;   // 0x00
+	uint8  sub_id;      // 0x01
+	uint16 data_len;    // little-endian length of payload
+	... payload follows
+*/
 
 /* The image info tail size in bytes (from reference) */
 #ifndef DFU_IMAGE_INFO_LEN
@@ -60,7 +69,9 @@ static void sw_hid_send(SwDfuCtx *self, const guint8 *payload, guint16 len)
 	out[0] = HIDPP_REPORT_ID;
 	out[1] = 0x00; /* device_id */
 	out[2] = 0x01; /* sub_id matches reference tool */
-	out[3] = (guint8)len; /* address field carries data length */
+	/* data len is 2 bytes, LE */
+	out[3] = (guint8)(len & 0xFF);
+	out[4] = (guint8)((len >> 8) & 0xFF);
 	{
 		GError *error = NULL;
 		if (!fu_memcpy_safe(out,
